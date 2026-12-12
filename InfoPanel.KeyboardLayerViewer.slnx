@@ -1,0 +1,15 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+  </Configurations>
+  <Project Path="../infopanel/InfoPanel.Plugins.Graphics/InfoPanel.Plugins.Graphics.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="../infopanel/InfoPanel.Plugins/InfoPanel.Plugins.csproj">
+    <Platform Project="x64" />
+  </Project>
+  <Project Path="InfoPanel.KeyboardLayerViewer/InfoPanel.KeyboardLayerViewer.csproj">
+    <Platform Solution="*|x64" Project="x64" />
+  </Project>
+</Solution>
