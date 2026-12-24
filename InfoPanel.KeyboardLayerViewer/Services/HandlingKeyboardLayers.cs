@@ -1,4 +1,4 @@
-﻿using Serilog;
+using Serilog;
 using Serilog.Core;
 using System;
 using System.Runtime.InteropServices;
@@ -17,6 +17,9 @@ namespace InfoPanel.KeyboardLayerViewer.Services
         private const int WM_SYSKEYDOWN = 0x0104;
         private const int WM_SYSKEYUP = 0x0105;
         private const int WM_QUIT = 0x0012;
+        private const uint VK_SHIFT = 0x10;
+        private const uint VK_LSHIFT = 0xA0;
+        private const uint VK_RSHIFT = 0xA1;
         private const uint VK_F13 = 0x7C;
         private const uint VK_F24 = 0x87;
 
@@ -33,8 +36,19 @@ namespace InfoPanel.KeyboardLayerViewer.Services
         private readonly bool[] _keyDown = new bool[12]; // F13-F24までカバーできるようサイズを確保
 
         // 現在のレイヤー（これは外部から参照されるため static のままでも、インスタンスでも可。ここではインスタンス化）
-        private int _currentLayer;
-        public int CurrentLayer => Volatile.Read(ref _currentLayer);
+        private const int ShiftStateBit = 0x100;
+        private int _displayState;
+        // 左右の Shift を別々に追跡し、一方を離してももう一方の状態を保持する。
+        private int _shiftKeys;
+        public int CurrentLayer => Volatile.Read(ref _displayState) & 0xFF;
+        public (int Layer, bool ShiftPressed) CurrentDisplayState
+        {
+            get
+            {
+                int state = Volatile.Read(ref _displayState);
+                return (state & 0xFF, (state & ShiftStateBit) != 0);
+            }
+        }
 
         private CancellationTokenSource? _internalCts;
         private CancellationTokenRegistration? _externalRegistration; // 外部トークンの登録を保持
@@ -94,6 +108,8 @@ namespace InfoPanel.KeyboardLayerViewer.Services
         private static extern bool PeekMessage(out MSG msg, IntPtr hWnd, uint min, uint max, uint remove);
         [DllImport("user32.dll")]
         private static extern bool PostThreadMessage(uint threadId, uint msg, UIntPtr wParam, IntPtr lParam);
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int virtualKey);
         [DllImport("kernel32.dll")]
         private static extern uint GetCurrentThreadId();
         [DllImport("kernel32.dll", CharSet = CharSet.Auto)]
@@ -108,8 +124,21 @@ namespace InfoPanel.KeyboardLayerViewer.Services
                 int message = wParam.ToInt32();
                 var key = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
 
+                bool isDown = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+                bool isUp = message == WM_KEYUP || message == WM_SYSKEYUP;
+                if ((isDown || isUp) && (key.vkCode == VK_SHIFT || key.vkCode == VK_LSHIFT || key.vkCode == VK_RSHIFT))
+                {
+                    // VK_SHIFT の場合はスキャンコードで左右を判別する。
+                    int mask = key.vkCode == VK_RSHIFT || (key.vkCode == VK_SHIFT && key.scanCode == 0x36) ? 2 : 1;
+                    _shiftKeys = isDown ? (_shiftKeys | mask) : (_shiftKeys & ~mask);
+                    int state = Volatile.Read(ref _displayState) & 0xFF;
+                    Volatile.Write(ref _displayState, state | (_shiftKeys != 0 ? ShiftStateBit : 0));
+                    // Shift は通常どおり Windows に渡す。
+                    return CallNextHookEx(_hook, nCode, wParam, lParam);
+                }
+
                 // メンバ変数 MaxLayer を参照
-                if (key.vkCode <= VK_F24 && VK_F24 - (uint)HookKeyboardLayers.MaxLayer <= key.vkCode && VK_F13 <= key.vkCode)
+                if (key.vkCode <= VK_F24 && VK_F13 <= key.vkCode && VK_F24 - key.vkCode < (uint)MaxLayer)
                 {
                     int index = (int)(VK_F24 - key.vkCode);
 
@@ -118,11 +147,12 @@ namespace InfoPanel.KeyboardLayerViewer.Services
                         if (!_keyDown[index])
                         {
                             _keyDown[index] = true;
-                            Volatile.Write(ref _currentLayer, index);
+                            int shiftState = _shiftKeys != 0 ? ShiftStateBit : 0;
+                            Volatile.Write(ref _displayState, index | shiftState);
 
                             ThreadPool.QueueUserWorkItem(_ =>
                             {
-                                PluginLogger.Debug($"Layer changed: {Volatile.Read(ref _currentLayer)}");
+                                PluginLogger.Debug($"Layer changed: {(Volatile.Read(ref _displayState) & 0xFF)}");
                             });
                         }
                     }
@@ -171,6 +201,10 @@ namespace InfoPanel.KeyboardLayerViewer.Services
 
             try
             {
+                // フック開始前から Shift が押されている場合も反映する。
+                _shiftKeys = ((GetAsyncKeyState((int)VK_LSHIFT) & 0x8000) != 0 ? 1 : 0) | ((GetAsyncKeyState((int)VK_RSHIFT) & 0x8000) != 0 ? 2 : 0);
+                Array.Clear(_keyDown, 0, _keyDown.Length);
+                Volatile.Write(ref _displayState, (Volatile.Read(ref _displayState) & 0xFF) | (_shiftKeys != 0 ? ShiftStateBit : 0));
                 _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _hookProc, GetModuleHandle(null), 0);
                 if (_hook == IntPtr.Zero)
                 {

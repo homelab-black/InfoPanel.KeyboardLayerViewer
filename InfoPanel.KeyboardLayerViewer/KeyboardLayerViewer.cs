@@ -1,4 +1,4 @@
-﻿using InfoPanel.KeyboardLayerViewer.Models;
+using InfoPanel.KeyboardLayerViewer.Models;
 using InfoPanel.KeyboardLayerViewer.Services;
 using InfoPanel.Plugins;
 using InfoPanel.Plugins.Graphics;
@@ -30,7 +30,8 @@ namespace InfoPanel.KeyboardLayerViewer
 
         private Dictionary<string, SKBitmap> KeyboardPictures { get; set; } = new Dictionary<string, SKBitmap>(StringComparer.OrdinalIgnoreCase);
         private bool Initialized { get; set; } = false;
-        private int lastLayer = -1; // 前回のレイヤー状態を保持する変数（初期値は無効な値に設定）
+        private int lastLayer = -1; // 前回のレイヤー状態
+        private bool lastShiftPressed;
 
         private TimeSpan _updateInterval = TimeSpan.FromSeconds(0.1);
         public override TimeSpan UpdateInterval => _updateInterval;
@@ -188,13 +189,15 @@ namespace InfoPanel.KeyboardLayerViewer
                 _hookTask = HookKeyboardLayers.StartAsync(cancellationToken);
             }
 
-            var currentLayer = HookKeyboardLayers.CurrentLayer;
-            if (currentLayer != lastLayer)
+            var (currentLayer, shiftPressed) = HookKeyboardLayers.CurrentDisplayState;
+            if (currentLayer != lastLayer || shiftPressed != lastShiftPressed)
             {
-                DrawPictureToWriter("KeyboardLeft", $"{ConfigImagePrefix}left_layer{currentLayer}.png");
-                DrawPictureToWriter("KeyboardRight", $"{ConfigImagePrefix}right_layer{currentLayer}.png");
-                DrawPictureToWriter("Keyboard", $"{ConfigImagePrefix}layer{currentLayer}.png");
+                string shiftPrefix = shiftPressed ? "shift_" : string.Empty;
+                DrawPictureToWriter("KeyboardLeft", $"{ConfigImagePrefix}{shiftPrefix}left_layer{currentLayer}.png");
+                DrawPictureToWriter("KeyboardRight", $"{ConfigImagePrefix}{shiftPrefix}right_layer{currentLayer}.png");
+                DrawPictureToWriter("Keyboard", $"{ConfigImagePrefix}{shiftPrefix}layer{currentLayer}.png");
                 lastLayer = currentLayer;
+                lastShiftPressed = shiftPressed;
             }
             return Task.CompletedTask;
         }
